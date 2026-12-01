@@ -54,6 +54,18 @@ Python 命令在仓库根目录运行，npm 命令在 `frontend` 运行。原始
 
 P3 已通过下文的 Leader 现场观察记录、请求日志与持久化核对补充；实施者观察明确标注为报告来源。评审原文按当时状态保留，之后只补充验收证据与交付状态，业务源码和测试没有变化。四份报告分别保存在本地证据目录的 `review-standards`、`review-spec`、`review-final-standards` 和 `review-final-spec`。
 
+## 剩余工程的独立评审与补修
+
+新增生产镜像冒烟和文档后，第三组独立评审冻结 21 个变更文件。Standards 轴指出 1 项 P3 截止时间说明偏差；Spec 轴确认 2 项 P2：默认重定向可以离开回环 origin，无界正文读取可能超过阶段截止时间。两项触发场景随后由真实回环合成服务器复现。
+
+唯一源码 Worker 拒绝 5 种重定向，逐请求校验 origin，使用 POSIX interval timer 约束响应头与正文读取，并将响应限制为 8 MiB。新增 9 项失败检查修复后与原 3 项一起通过，共 12 passed；现有实际 Vite 产物的生成和重启读取也通过。补修只修改 smoke 工具、相关测试和工程报告，不改变产品 API 或生成器。POSIX／主线程前提见[工程补验](refactor-remaining-engineering.md)。
+
+第四组独立评审的 Standards 轴未发现违规或异味；Spec 轴发现 1 项 P2：`read1()` 在声明长度未收满就 EOF 时可能返回空字节，导致截断的非空 JS 被接受。真实回环代理复现了声明 128 字节、实际 29 字节的资源仍触发成功生成。EOF 核对修复后反例通过；完整正文、chunked 优先语义、终止块和实际大小对照加入后，smoke 文件共 19 passed，25.16 秒。原始 red／green 和保护文件哈希已回读，详见[工程补验](refactor-remaining-engineering.md)。
+
+最终候选相对于已合并 main `d15d54f` 的 7 文件完整差异由新上下文 `t1q`（Standards）和 `t1p`（Spec）复核，哈希全部一致；两轴均未发现新的源码缺陷，各指出同一项 P3 文档歧义。工程结果表已明确实际 Vite 两阶段发生在 EOF 修复前。两份报告及完成声明已保留，审查终端在 10 分钟执行截止时回收；远端 CI 将绑定补修提交。
+
+修复前 PR CI [45965116078](https://github.com/SgtBaixiao/tindalos/actions/runs/45965116078) 绑定 `991c68eb22cfbc4fa2ca0f356cdd8a8fe47c0eab`：后端 528 passed、23 warnings，前端 118 passed，实际生产镜像的生成、同键重试、资源与重启持久化通过，容器已清理。这次远端完整后端包括本机跳过的既有容器测试及新测试；不把它作为补修后提交的检查结果。
+
 ## 实际浏览器观察
 
 据实施者报告，原生 Chrome 在独立临时数据目录、仅绑定 `127.0.0.1` 的服务器上完成离线生成至版本 1、幕详情编辑保存至版本 2，以及实际记录和确认事实保存。这些操作使用实际离线管线，没有生成 mock。Leader 接管 UI 验收后，实施者停止浏览器操作和自己启动的服务器；报告保存在 `implementation-report.md`。

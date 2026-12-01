@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import time
 import uuid
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+READ_CHUNK_BYTES = 64 * 1024
 
 MODULE_TEXT = (
     "# Synthetic lighthouse smoke\n"
@@ -23,6 +28,36 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+class DeadlineExceeded(TimeoutError):
+    pass
+
+
+@contextmanager
+def phase_deadline(deadline):
+    """Interrupt blocking headers/body reads without a background worker."""
+    require(hasattr(signal, "setitimer"), "smoke requires POSIX interval timers")
+    require(signal.getitimer(signal.ITIMER_REAL) == (0, 0), "smoke requires an unused interval timer")
+
+    def expired(signum, frame):
+        raise DeadlineExceeded("smoke exceeded its absolute phase deadline")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, max(0.000001, deadline - time.monotonic()))
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def http_error_302(self, request, response, code, message, headers):
+        response.close()
+        raise RuntimeError(f"HTTP {code}: redirects are forbidden")
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 class HTTP:
     def __init__(self, base_url, timeout):
         url = urlsplit(base_url)
@@ -31,11 +66,12 @@ class HTTP:
                 and not url.query and not url.fragment, "base URL must be loopback HTTP")
         self.base_url = base_url.rstrip("/") + "/"
         self.deadline = time.monotonic() + timeout
-        self.opener = build_opener(ProxyHandler({}))
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def remaining(self):
         remaining = self.deadline - time.monotonic()
-        require(remaining > 0, "smoke exceeded its HTTP deadline")
+        if remaining <= 0:
+            raise DeadlineExceeded("smoke exceeded its absolute phase deadline")
         return remaining
 
     def request(self, path, *, body=None, key=None):
@@ -44,10 +80,31 @@ class HTTP:
             headers["Content-Type"] = "application/json"
         if key:
             headers["Idempotency-Key"] = key
-        request = Request(urljoin(self.base_url, path), headers=headers,
+        target = urljoin(self.base_url, path)
+        require(urlsplit(target).scheme == "http"
+                and urlsplit(target).netloc == urlsplit(self.base_url).netloc,
+                "request must stay on the loopback origin")
+        request = Request(target, headers=headers,
                           data=json.dumps(body).encode() if body is not None else None)
         with self.opener.open(request, timeout=min(3, self.remaining())) as response:
-            return response.status, response.headers.get_content_type(), response.read()
+            # Match HTTPResponse framing: chunked takes precedence over Content-Length.
+            length = None if response.chunked else response.headers.get("Content-Length")
+            if length is not None:
+                length = int(length)
+                require(0 <= length <= MAX_RESPONSE_BYTES,
+                        f"response body exceeds {MAX_RESPONSE_BYTES} bytes")
+            payload = bytearray()
+            while True:
+                self.remaining()
+                chunk = response.read1(min(READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - len(payload)))
+                self.remaining()
+                payload.extend(chunk)
+                require(len(payload) <= MAX_RESPONSE_BYTES,
+                        f"response body exceeds {MAX_RESPONSE_BYTES} bytes")
+                if not chunk:
+                    require(length is None or len(payload) == length,
+                            f"response body truncated: expected {length} bytes, received {len(payload)}")
+                    return response.status, response.headers.get_content_type(), bytes(payload)
 
     def json(self, path, *, body=None, key=None, status=200):
         code, content_type, payload = self.request(path, body=body, key=key)
@@ -84,6 +141,8 @@ def wait_health(http):
                     and health["job_workers"] == 2 and health["capacity"] == 16,
                     f"unexpected default runtime: {health}")
             return health
+        except DeadlineExceeded:
+            raise
         except (URLError, OSError, ValueError, RuntimeError) as error:
             last_error = str(error)
         if time.monotonic() >= http.deadline:
@@ -134,6 +193,14 @@ def read_campaign(http, job):
 def smoke(base_url, receipt, *, verify_persisted=False, timeout=60):
     started = time.monotonic()
     http = HTTP(base_url, timeout)
+    with phase_deadline(http.deadline):
+        result = run_phase(http, receipt, verify_persisted=verify_persisted)
+        http.remaining()
+        result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        return result
+
+
+def run_phase(http, receipt, *, verify_persisted):
     health = wait_health(http)
     asset_count = probe_spa(http)
     if verify_persisted:
@@ -158,8 +225,7 @@ def smoke(base_url, receipt, *, verify_persisted=False, timeout=60):
     return {"phase": "verify-persisted" if verify_persisted else "generate",
             "health": health, "asset_count": asset_count, "job_id": job["id"],
             "job_status": job["status"], "campaign_id": job["campaign_id"],
-            "revision": job["revision"], "generation_mode": record["campaign"]["generation"]["mode"],
-            "elapsed_seconds": round(time.monotonic() - started, 3)}
+            "revision": job["revision"], "generation_mode": record["campaign"]["generation"]["mode"]}
 
 
 def main():
