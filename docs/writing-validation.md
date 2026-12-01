@@ -109,3 +109,5 @@ python3 /Users/bytedance/.agents/skills/clear-writing/scripts/clarity_check.py \
 2026-12-01 恢复交付时核对 GitHub 当前状态，记录 PR #1 已合并及此前 main CI／Pages 的准确提交。新增截止与重定向修复说明保留 POSIX 前提、9 项失败到 12 项通过的范围，以及原 CI 对应修复前版本的限定；以同一七文件命令重新扫描并保存 `leader-clarity.log`。
 
 EOF 补修新增真实截断反例，核对夹具实际 29 字节、声明 128 字节，以及 1 failed→1 passed→19 passed 的日志。chunked 兼容、未声明长度的检测边界与浏览器控制不可用状态保留原意，后续 CI 结果按提交身份追加。发布前重新扫描七份文档和新 PR 正文，输出保存为 `boundaries-final-clarity.log`。
+
+最终双轴复审指出实际 Vite 结果的阶段标签有歧义，已改为“重定向／截止补修后、EOF 修复前”，保留原测试结果。七份文档和 PR 正文的九类扫描均为 0 命中，无豁免项；本轮未做真实读者测试。

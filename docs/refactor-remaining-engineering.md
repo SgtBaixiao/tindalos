@@ -145,7 +145,7 @@ GOCACHE=/private/tmp/tindalos-go-cache go run . ../../../.dockerignore
 | 截断资源反例在 EOF 修复前运行 | 1 failed，12 deselected，4.47 秒，退出码 1 | `eof-red.log` |
 | EOF 最小修复后截断反例 | 1 passed，12 deselected，0.89 秒，退出码 0 | `eof-green-truncated.log` |
 | EOF 补修后 `./.venv/bin/python -m pytest -q tests/test_production_smoke.py` | 19 passed，25.16 秒，退出码 0 | `eof-green-all.log` |
-| 补修后本地现有 `frontend/dist` 的真实 HTTP smoke | 2 个阶段通过，JS／CSS 各 1 个；离线生成 3.801 秒，重启读取 0.805 秒 | `review-fix-local-assets.log`、`review-fix-local-assets.json` |
+| 重定向／截止补修后、EOF 修复前的实际 Vite 两阶段 smoke | 2 个阶段通过，JS／CSS 各 1 个；离线生成 3.801 秒，重启读取 0.805 秒 | `review-fix-local-assets.log`、`review-fix-local-assets.json` |
 | Docker/Moby 范围检查 | 35 项通过：25 排除、10 保留，退出码 0 | `dockerignore-audit.json`、`dockerignore-audit.stderr.log` |
 | 容量实验 | 64 次提交，16 完成，48 次 429，退出码 0 | `capacity.json`、`capacity.log`、`capacity.server.log` |
 | Python 语法／Shell 语法／CI YAML | 2 个 Python 文件、1 个 Shell 文件、1 份 workflow 通过；触发条件不变 | `static-checks.log` |
