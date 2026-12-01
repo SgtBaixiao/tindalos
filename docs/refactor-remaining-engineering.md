@@ -4,7 +4,7 @@
 
 生产镜像 CI job 和可复用 smoke 脚本已添加。独立评审指出的重定向、慢速响应及截断正文缺口已修复，最新本地 19 项 smoke 回归通过；此前 Docker/Moby 的 35 项路径检查通过。离线容量实验的 64 次提交中，16 次被接受、48 次返回 429；16 项任务全部完成，保存为 16 个唯一战役，重启后读取结果一致。
 
-据 Leader 提供的结果，修复前的远端首轮 CI `45965116078` 已成功：后端 528 passed、前端 118 passed，真实生产镜像的生成和重启读取两个阶段通过。本机没有 Docker，没有自行执行或读取该远端 run。以下补修基于本地起点 `991c68eb22cfbc4fa2ca0f356cdd8a8fe47c0eab`，修改后的远端 CI 仍需由 Leader 重跑，首轮成功不能覆盖新差异。
+据 Leader 提供的结果，修复前的远端首轮 CI `45965116078` 已成功：后端 528 passed、前端 118 passed，真实生产镜像的生成和重启读取两个阶段通过。本机没有 Docker，没有自行执行或读取该远端 run。以下补修基于本地起点 `991c68eb22cfbc4fa2ca0f356cdd8a8fe47c0eab`，Worker 交还时未执行新的远端 CI。随后 Leader 已核对补修 PR 与合并后的 main CI，结果见文末“GitHub 最终交付”。
 
 2026-12-01 的 EOF 补修位于 `fix/production-smoke-boundaries`，HEAD 为已合并 main 的 `d15d54fd8c5cac179cb813fc02e67e6aba54d4d6`。工作区已带有前一轮边界修复及 Leader 文档更新；本执行者保留这些内容，只追加本节所述的 EOF 检查、回归与工程记录。本次没有执行远端 CI、容量实验或前端测试／构建。
 
@@ -65,7 +65,7 @@ Spec 评审确认两项缺陷：opener 默认跟随重定向，仅检查初始�
 | `.github/workflows/ci.yml` | 构建实际生产镜像、调用 smoke、始终清理容器 |
 | `scripts/smoke_production.sh` | 命名容器、隔离数据、停启与清理 |
 | `scripts/smoke_production.py` | 健康、SPA／资源、离线任务与重启读取 |
-| `tests/test_production_smoke.py` | 真实回环 HTTP 的成功、缺失资源和等待上限回归 |
+| `tests/test_production_smoke.py` | 真实回环 HTTP 的成功、重启、重定向、截止、大小、截断与 chunked 对照 |
 
 Leader 可在具有 Docker 与 GNU `timeout` 的 Linux 环境从仓库根目录运行：
 
@@ -160,7 +160,7 @@ GOCACHE=/private/tmp/tindalos-go-cache go run . ../../../.dockerignore
 
 原工程新增或修改的可入库文件共 6 个：`.dockerignore`、`.github/workflows/ci.yml`、`scripts/smoke_production.py`、`scripts/smoke_production.sh`、`tests/test_production_smoke.py`、本报告。本次评审补修只修改后面两个 Python 文件和本报告，共 3 个文件。忽略目录中的 harness、receipt、原始样本、Go module 和日志作为本机证据保留。Leader 的 UI 与最终说明另行维护，不计入源码写入者的范围。
 
-修改后的 Docker 构建仍需复验基础镜像拉取、registry／包源网络、Linux wheel 安装或启动差异。本机的 Node.js 24、Python 3.12 与回环 HTTP 检查不能排除这些风险；首轮远端结果是修复前的证据。补修没有执行 Docker、远端 CI、公开部署或真实模型验证。
+Worker 交还时没有执行 Docker 或远端 CI；之后由 Leader 核对补修 PR 与合并后的 main，实际生产镜像构建和冒烟均通过，覆盖该次 runner 的基础镜像拉取、包安装与 Linux 启动。Python 生产主机和真实模型验证尚未执行。
 
 未提供的真实模型质量、生产服务验收和独立人类 KP 使用验收仍为 `unknown`。本轮离线 smoke 与原容量样本没有改变这些状态。
 
@@ -174,3 +174,9 @@ EOF 报告最终扫描九类合计 0 命中，退出码 0，无需按提示修�
 python3 /Users/bytedance/.agents/skills/clear-writing/scripts/clarity_check.py \
   docs/refactor-remaining-engineering.md
 ```
+
+## GitHub 最终交付
+
+EOF 补修与最终复审说明随 [PR #2](https://github.com/SgtBaixiao/tindalos/pull/2) 合并，提交为 `e0e530120f688e90eac111fd4d61707be82f0d1f`。PR CI [46591185462](https://github.com/SgtBaixiao/tindalos/actions/runs/46591185462) 与 main CI [46602904510](https://github.com/SgtBaixiao/tindalos/actions/runs/46602904510) 的四项 job 均通过；完整后端 544 passed、23 warnings，前端 118 passed。
+
+最终实际生产镜像沿 `deploy/Dockerfile` 构建，两个 smoke 阶段通过，生成和重启读取保持同一任务、战役及修订；容器清理成功。原始结果分别保存在 `pr2-ci.log` 和 `merged-main-ci.log`。Pages 发布同一合并提交，详情见[交付记录](refactor-herdr-delivery.md)。最新正文重新扫描，九类合计 0 命中，无豁免项；未做真实读者测试。

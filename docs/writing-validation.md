@@ -111,3 +111,5 @@ python3 /Users/bytedance/.agents/skills/clear-writing/scripts/clarity_check.py \
 EOF 补修新增真实截断反例，核对夹具实际 29 字节、声明 128 字节，以及 1 failed→1 passed→19 passed 的日志。chunked 兼容、未声明长度的检测边界与浏览器控制不可用状态保留原意，后续 CI 结果按提交身份追加。发布前重新扫描七份文档和新 PR 正文，输出保存为 `boundaries-final-clarity.log`。
 
 最终双轴复审指出实际 Vite 结果的阶段标签有歧义，已改为“重定向／截止补修后、EOF 修复前”，保留原测试结果。七份文档和 PR 正文的九类扫描均为 0 命中，无豁免项；本轮未做真实读者测试。
+
+最终交付记录追加 PR #2、合并提交 `e0e5301` 及其 CI／Pages 链接。完整后端数量为 544、前端为 118，原 23 项 warning 保留。公开资源哈希、任务回收和数据保留分别核对；原 AGENTS 更新仍未提交。再次实际运行七文件扫描，九类合计 0 命中，输出保存为 `delivery-final-clarity.log`；未做真实读者测试。
