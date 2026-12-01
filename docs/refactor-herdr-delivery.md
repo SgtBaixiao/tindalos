@@ -7,11 +7,13 @@
 | 对象 | 当前状态 | 核对来源 |
 |---|---|---|
 | 生成装配与工作台操作提取 | 已提交并推送，提交 `f911a72a8ff67db966a63408fb5f54122b9c0310` | Git 本地提交与 GitHub 工作分支 |
-| 生产镜像冒烟、构建范围及文档 | 本机回归通过，待最终提交和远端检查 | [工程补验](refactor-remaining-engineering.md) |
-| PR、合并及 main CI | 待执行 | [GitHub Actions](https://github.com/SgtBaixiao/tindalos/actions/workflows/ci.yml) |
-| Pages 静态展示 | 待本轮发布核对 | [Pages 流水线](https://github.com/SgtBaixiao/tindalos/actions/workflows/pages.yml) |
+| 生产镜像冒烟、构建范围及文档 | 首轮已随 PR #1 合并；评审补修 19 项回归通过，待新的提交与检查 | [工程补验](refactor-remaining-engineering.md) |
+| PR、合并及 main CI | [PR #1](https://github.com/SgtBaixiao/tindalos/pull/1) 已合并为 `d15d54fd8c5cac179cb813fc02e67e6aba54d4d6`；该 main CI 通过 | [CI 45967177196](https://github.com/SgtBaixiao/tindalos/actions/runs/45967177196) |
+| Pages 静态展示 | `d15d54f` 发布通过；补修后再次核对 | [Pages 45967177192](https://github.com/SgtBaixiao/tindalos/actions/runs/45967177192) |
 | Python 生产服务部署 | 缺少目标主机与运行配置 | 当前 README 面向本机单进程；Pages 只托管前端 |
 | 真实模型与独立 KP 使用 | 缺少项目模型配置与实际验收输入 | [未定产品问题](refactor-clarification.md) |
+
+2026-12-01 恢复时权威回读确认：PR #1 在 2026-11-27 由仓库账户合并，main 没有其他后续提交。本地尚未提交的边界修复在新分支 `fix/production-smoke-boundaries` 继续交付；此前成功的 CI 与 Pages 保留原提交身份，不代替补修后验证。
 
 ## 已保留的内容
 

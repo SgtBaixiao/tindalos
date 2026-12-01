@@ -2,7 +2,11 @@
 
 本报告供维护者和 Leader 核对剩余工程工作、复跑检查及安排远端 CI。日期为 2026-11-27，分支为 `refactor/herdr-workbench-runtime`，起点为 `f911a72a8ff67db966a63408fb5f54122b9c0310`。材料来自当前源码、真实回环 HTTP、临时 SQLite 与原始命令日志。
 
-生产镜像 CI job 和可复用 smoke 脚本已添加，本地 3 项回归通过，Docker/Moby 的 35 项路径检查通过。离线容量实验的 64 次提交中，16 次被接受、48 次返回 429；16 项任务全部完成，保存为 16 个唯一战役，重启后读取结果一致。本机没有 Docker，镜像构建、容器启动和远端 CI 尚未执行，由 Leader 后续验证。
+生产镜像 CI job 和可复用 smoke 脚本已添加。独立评审指出的重定向、慢速响应及截断正文缺口已修复，最新本地 19 项 smoke 回归通过；此前 Docker/Moby 的 35 项路径检查通过。离线容量实验的 64 次提交中，16 次被接受、48 次返回 429；16 项任务全部完成，保存为 16 个唯一战役，重启后读取结果一致。
+
+据 Leader 提供的结果，修复前的远端首轮 CI `45965116078` 已成功：后端 528 passed、前端 118 passed，真实生产镜像的生成和重启读取两个阶段通过。本机没有 Docker，没有自行执行或读取该远端 run。以下补修基于本地起点 `991c68eb22cfbc4fa2ca0f356cdd8a8fe47c0eab`，修改后的远端 CI 仍需由 Leader 重跑，首轮成功不能覆盖新差异。
+
+2026-12-01 的 EOF 补修位于 `fix/production-smoke-boundaries`，HEAD 为已合并 main 的 `d15d54fd8c5cac179cb813fc02e67e6aba54d4d6`。工作区已带有前一轮边界修复及 Leader 文档更新；本执行者保留这些内容，只追加本节所述的 EOF 检查、回归与工程记录。本次没有执行远端 CI、容量实验或前端测试／构建。
 
 ## 生产镜像 CI 检查
 
@@ -14,7 +18,45 @@ CI 先构建本地镜像，再调用 Shell 脚本创建命名容器。容器使�
 
 首阶段将完整任务与战役响应保存为 receipt；脚本重启同一容器，第二阶段读取相同身份并逐项比较完整响应。这个检查验证进程重启后的持久读取。运行数据保存在该容器的可写层，没有测试容器删除后通过卷重建，也没有把它当成备份恢复检查。
 
-每阶段 HTTP 总预算为 60 秒，单请求超时最多 3 秒；两次 `docker exec` 各由 `timeout 90s` 限制，容器重启的停止等待为 10 秒，CI job 总预算为 20 分钟。Shell 的 EXIT／INT／TERM trap 输出日志并移除本轮创建的容器；CI 另有 `if: always()` 清理步骤，覆盖 smoke 失败或中途退出。这里的清理逻辑已做语法与代码核对，实际 Docker 清理仍待远端执行。
+每阶段默认预算为 60 秒，POSIX `signal.setitimer(signal.ITIMER_REAL, …)` 按绝对截止时间打断阻塞的响应头或正文读取；每次请求的 socket 等待超时最多 3 秒。阶段结束或异常退出时，在 `finally` 中取消定时器并恢复原信号处理器，不创建后台线程或子进程。此入口要求 POSIX、主线程和未占用的 interval timer；本机 macOS 和 CI Linux 适用，Windows 入口未验证。
+
+两次 `docker exec` 仍各由 `timeout 90s` 兜底，容器重启的停止等待为 10 秒，CI job 总预算为 20 分钟。Shell 的 EXIT／INT／TERM trap 输出日志并移除本轮创建的容器；CI 另有 `if: always()` 清理步骤，覆盖 smoke 失败或中途退出。清理结构没有在本次补修中变化；实际容器结果以 Leader 的远端执行记录为准。
+
+## 独立评审后的 HTTP 修复
+
+Spec 评审确认两项缺陷：opener 默认跟随重定向，仅检查初始地址不足以维持回环限制；`response.read()` 没有大小上限，持续缓慢传输也能超过文档所称的阶段预算。Standards 评审另指出预算说明与实现不一致。两份原报告保存在证据目录的 `review-spec/review.md` 和 `review-standards/review.md`，按评审时状态保留。
+
+修复先添加真实回环的合成响应回归，再改 CLI。旧实现下，301、302、303、307、308 五种响应都跟随 `Location` 请求了目标路径；测试用 `127.0.0.1` 跳转至同一回环服务器的 `localhost`，只改变 origin，不发外部请求。慢速正文和慢速响应头每 20 毫秒持续发送 1 字节，在阶段预算 0.5 秒时仍活到测试进程的 2 秒硬超时。两项超大正文检查也失败。新增 9 项全部出现 red，日志为 `review-fix-red.log`。
+
+当前 opener 拒绝全部上述重定向，先关闭重定向响应再报错；每次请求还校验目标协议和 origin。正文每块最多读取 65536 字节，每次响应上限为 8388608 字节：非 chunked 响应声明的 `Content-Length` 超限时提前拒绝，无长度或 chunked 正文超过上限时读到第一个额外字节就拒绝。读取前后和阶段结束均检查剩余时间，绝对定时器覆盖单次阻塞读取期间的截止。
+
+修复后 12 项回归全部通过。五种重定向均未请求目标路径；慢速正文和慢速响应头均因阶段截止失败，CLI 的观测耗时均小于 1.5 秒，没有触及 2 秒硬超时。超大长度声明与无长度超大正文均被大小限制拒绝。测试通过独立 CLI 子进程执行，`subprocess.run` 在硬超时后杀死并等待该进程；合成服务器由 `finally` 终止，最多等待 2 秒，必要时 kill 后再等待 2 秒。探针自身没有后台 worker，避免超时后遗留任务。
+
+单响应大小限制服务于合成 smoke 输入，超过 8 MiB 的响应会被明确拒绝。该限制只作用于 smoke CLI，产品 HTTP 行为保持原样，大规模战役未在此评估。时间回归验证本机进程退出与截止处理，操作系统调度仍可能使观察到的退出时间略晚于配置时刻，不能声称硬实时保证。
+
+## 截断正文与 chunked 兼容补修
+
+独立 Spec 复核发现 P2：非 chunked 响应提前关闭时，标准库 `HTTPResponse.read1()` 可以返回空字节，而不会自行报正文不足。原循环把空字节当作读取完成；只要 JS／CSS 仍非空且 MIME 类型正确，截断资源就可能被 smoke 接受。
+
+本次沿用已授权的真实 CLI→回环 HTTP 接缝，先添加一项截断 JS 反例。合成回环代理将其他请求转发到使用临时 SQLite 的真实离线应用；仅把 `/assets/app.js` 改为声明 `Content-Length: 128`，实际发送 29 字节 `console.log("synthetic SPA");` 后关闭连接。旧实现返回退出码 0，并继续提交和完成生成任务，反例因此失败：1 failed、12 deselected，4.47 秒。原始输出见 `eof-red.log`，不是人为制造的管线失败。
+
+最小修复在开始读取时保存非 chunked 的声明长度，在 EOF 比较实际正文长度；不足时抛出 `response body truncated`，不把资源当作成功。chunked 判断直接使用标准库的 `response.chunked`，识别为 chunked 后忽略 `Content-Length`，包括与正文长度冲突或超过 8 MiB 的声明值。分块结束和格式完整性由标准库解析；解码后的实际正文仍受 8 MiB 上限约束。POSIX 绝对阶段截止、分块大小、重定向拒绝和进程清理保持原实现。
+
+先复验截断反例，得到 1 passed、12 deselected，0.89 秒；随后补完整正文及必要的 chunked 对照，运行该 smoke 文件全部回归，结果为 19 passed，25.16 秒。新增 7 项覆盖以下行为。
+
+| 对照 | 实际结果 |
+|---|---|
+| 声明 128 字节、实际 29 字节 JS | 截断被拒绝，没有 POST 任务或 receipt |
+| 完整 `Content-Length` JS | smoke 完成真实离线任务 |
+| 有效 chunked JS | smoke 完成真实离线任务 |
+| chunked 同时声明 `Content-Length: 1` | 忽略冲突长度，完整正文通过 |
+| chunked 同时声明 `Content-Length: 8388609` | 忽略冲突长度，小正文通过 |
+| chunked 缺少终止块 | 标准库报 `IncompleteRead`，没有 POST 任务或 receipt |
+| chunked 解码后正文超过 8 MiB，同时声明长度 1 | 按实际正文大小拒绝 |
+
+回归通过 CLI 子进程和仅绑定 `127.0.0.1` 的服务器运行。CLI 有 25 秒硬超时，原有慢流反例仍使用 2 秒硬超时；Uvicorn 和合成代理由上下文的 `finally` 终止，必要时 kill 并等待退出。本次没有新增后台线程或生产进程。
+
+这里核验 HTTP 正文 framing 完整性。未声明长度且未使用 chunked 的响应仍按连接 EOF 结束，无法据此判断服务端是否遗漏内容；通过长度检查也不能证明资源与预期构建产物逐字一致。真实模型、生产服务和人类 KP 验收继续保持 `unknown`。
 
 新增实现位于以下文件。
 
@@ -97,12 +139,18 @@ GOCACHE=/private/tmp/tindalos-go-cache go run . ../../../.dockerignore
 
 | 检查／命令 | 实际结果 | 原始证据 |
 |---|---|---|
-| `./.venv/bin/python -m pytest -q tests/test_production_smoke.py` | 3 passed，6.05 秒，退出码 0 | `smoke-regression.log` |
-| 本地现有 `frontend/dist` 的真实 HTTP smoke | 2 个阶段通过，JS／CSS 各 1 个；离线生成 3.480 秒，重启读取 0.930 秒 | `local-production-assets.log`、`local-production-assets.json` |
+| 补修前 smoke 回归 | 3 passed，6.05 秒，退出码 0 | `smoke-regression.log` |
+| 新增 HTTP 反例在旧实现运行 | 9 failed，3 deselected，5.68 秒，退出码 1 | `review-fix-red.log` |
+| 重定向／截止补修后的 smoke 回归 | 12 passed，10.16 秒，退出码 0 | `review-fix-green.log` |
+| 截断资源反例在 EOF 修复前运行 | 1 failed，12 deselected，4.47 秒，退出码 1 | `eof-red.log` |
+| EOF 最小修复后截断反例 | 1 passed，12 deselected，0.89 秒，退出码 0 | `eof-green-truncated.log` |
+| EOF 补修后 `./.venv/bin/python -m pytest -q tests/test_production_smoke.py` | 19 passed，25.16 秒，退出码 0 | `eof-green-all.log` |
+| 补修后本地现有 `frontend/dist` 的真实 HTTP smoke | 2 个阶段通过，JS／CSS 各 1 个；离线生成 3.801 秒，重启读取 0.805 秒 | `review-fix-local-assets.log`、`review-fix-local-assets.json` |
 | Docker/Moby 范围检查 | 35 项通过：25 排除、10 保留，退出码 0 | `dockerignore-audit.json`、`dockerignore-audit.stderr.log` |
 | 容量实验 | 64 次提交，16 完成，48 次 429，退出码 0 | `capacity.json`、`capacity.log`、`capacity.server.log` |
 | Python 语法／Shell 语法／CI YAML | 2 个 Python 文件、1 个 Shell 文件、1 份 workflow 通过；触发条件不变 | `static-checks.log` |
 | `git diff --check` | 通过，退出码 0 | `static-checks.log` |
+| 补修后 Python／Shell 语法及差异检查 | 2 个 Python 文件、1 个 Shell 文件，`git diff --check` 通过 | `review-fix-static.log` |
 
 本地生产前端验证使用已有 Vite 产物，没有重建前端。两阶段 receipt 和请求日志也在证据目录中；它验证应用可提供该产物，不能证明 Docker 前端构建已成功。新增 smoke 测试使用合成 HTML／JS／CSS，容量实验则不加载前端，两者范围分别保留。
 
@@ -110,11 +158,17 @@ GOCACHE=/private/tmp/tindalos-go-cache go run . ../../../.dockerignore
 
 ## 交付范围与待验证项
 
-本轮新增或修改的可入库文件共 6 个：`.dockerignore`、`.github/workflows/ci.yml`、`scripts/smoke_production.py`、`scripts/smoke_production.sh`、`tests/test_production_smoke.py`、本报告。忽略目录中的 harness、receipt、原始样本、Go module 和日志作为本机证据保留。Leader 的 UI 与最终说明另行维护，不计入这 6 个文件。
+原工程新增或修改的可入库文件共 6 个：`.dockerignore`、`.github/workflows/ci.yml`、`scripts/smoke_production.py`、`scripts/smoke_production.sh`、`tests/test_production_smoke.py`、本报告。本次评审补修只修改后面两个 Python 文件和本报告，共 3 个文件。忽略目录中的 harness、receipt、原始样本、Go module 和日志作为本机证据保留。Leader 的 UI 与最终说明另行维护，不计入源码写入者的范围。
 
-Docker 实际构建仍可能遇到基础镜像拉取、registry／包源网络、Linux wheel 安装或启动差异。本机的 Node.js 24、Python 3.12 与回环 HTTP 检查不能排除这些风险；新增 CI 将直接检查它们。没有 Docker 构建、远端 CI、公开部署或真实模型的本轮成功声明。
+修改后的 Docker 构建仍需复验基础镜像拉取、registry／包源网络、Linux wheel 安装或启动差异。本机的 Node.js 24、Python 3.12 与回环 HTTP 检查不能排除这些风险；首轮远端结果是修复前的证据。补修没有执行 Docker、远端 CI、公开部署或真实模型验证。
 
-本报告使用 `clear-writing`，事实与命令对照原始日志。实际运行以下扫描，九类合计 0 命中，退出码 0，无需按提示修改，无豁免项；原始输出保存为 `clarity.log`，初次输出另存为 `clarity-initial.log`。作者自检与脚本扫描没有替代真实读者测试，本轮未做读者测试。
+未提供的真实模型质量、生产服务验收和独立人类 KP 使用验收仍为 `unknown`。本轮离线 smoke 与原容量样本没有改变这些状态。
+
+本报告使用 `clear-writing`，事实与命令对照原始日志。原工程扫描为九类合计 0 命中，退出码 0，输出保存在 `clarity.log` 和 `clarity-initial.log`。补修后首次扫描命中 1 处对比句式，已改为直接说明 CLI 限制与产品行为，范围原意保留。最终再次运行以下扫描，九类合计 0 命中，退出码 0，无豁免项；输出另存为 `review-fix-clarity.log`，首次结果与编辑记录分别保存为 `review-fix-clarity-initial.log` 和 `review-fix-editorial-notes.json`。作者自检与脚本扫描没有替代真实读者测试，本轮未做读者测试。
+
+前次交还源码写入权时只复核静态检查、正文扫描与保护文件哈希，记录分别保存为 `handoff-static.log`、`handoff-clarity.log` 和 `handoff-integrity.json`。本次 EOF 补修执行了 smoke 文件全部回归，没有重跑容量实验、前端或完整后端测试；静态、正文扫描和保护文件哈希记录分别保存为 `eof-static.log`、`eof-clarity.log` 和 `eof-final-integrity.json`。
+
+EOF 报告最终扫描九类合计 0 命中，退出码 0，无需按提示修改，无豁免项。静态检查覆盖 2 个 Python 文件、1 个 Shell 文件和 1 份 CI YAML，全部通过，`git diff --check` 通过。65 个保护文件与本次接手时的 SHA-256 一致，包含原 AGENTS.md、业务源码和 Leader 的其他文档；HEAD 保持 `d15d54fd8c5cac179cb813fc02e67e6aba54d4d6`，没有 commit 或 push。本次返修只修改约定的三个文件，收尾后交还其写入权。
 
 ```bash
 python3 /Users/bytedance/.agents/skills/clear-writing/scripts/clarity_check.py \
